@@ -1,0 +1,12 @@
+$kind: http-request
+description: ""
+url: http:/api/v1/customers/profile
+method: POST
+body:
+  type: json
+  content: ""
+auth:
+  type: bearer
+  credentials:
+    token: "{{json_web_token_0o7f}}"
+order: 4000

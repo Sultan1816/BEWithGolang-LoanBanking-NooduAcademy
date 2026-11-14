@@ -27,8 +27,14 @@ func TestUploadSendsBase64AndReturnsImageMetadata(t *testing.T) {
 		if request.URL.Query().Get("key") != "test-api-key" {
 			t.Fatal("request did not include configured API key")
 		}
+		if name := request.URL.Query().Get("name"); name != "alice_payslip" {
+			t.Fatalf("image name query = %q, want %q", name, "alice_payslip")
+		}
 		if err := request.ParseMultipartForm(1 << 20); err != nil {
 			t.Fatalf("parse multipart request: %v", err)
+		}
+		if names := request.MultipartForm.Value["name"]; len(names) != 0 {
+			t.Fatalf("image name was sent as multipart field %q, want it in the query", names)
 		}
 		encoded := request.FormValue("image")
 		decoded, err := base64.StdEncoding.DecodeString(encoded)
@@ -46,7 +52,7 @@ func TestUploadSendsBase64AndReturnsImageMetadata(t *testing.T) {
 	})}
 
 	image, err := client.Upload(context.Background(), customerprofile.ImageUpload{
-		Filename:    "photo.jpg",
+		Filename:    "alice_payslip",
 		ContentType: "image/jpeg",
 		Data:        imageBytes,
 	})
@@ -78,5 +84,21 @@ func TestUploadRejectsNonHTTPSOrNonImgBBURL(t *testing.T) {
 				t.Fatal("expected invalid ImgBB image URL to be rejected")
 			}
 		})
+	}
+}
+
+func TestUploadIncludesImgBBErrorDetails(t *testing.T) {
+	client := NewClient("test-api-key")
+	client.httpClient = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusBadRequest,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader(`{"error":{"code":100,"message":"Invalid API key."}}`)),
+		}, nil
+	})}
+
+	_, err := client.Upload(context.Background(), customerprofile.ImageUpload{Data: []byte("image")})
+	if err == nil || !strings.Contains(err.Error(), "Invalid API key.") || !strings.Contains(err.Error(), "error code 100") {
+		t.Fatalf("upload error = %v, want ImgBB error code and message", err)
 	}
 }

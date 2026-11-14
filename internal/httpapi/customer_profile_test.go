@@ -3,6 +3,7 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"errors"
 	"image"
 	"image/color"
 	"image/png"
@@ -21,11 +22,19 @@ import (
 
 type customerProfileRepository struct {
 	profile customers.Profile
+	deleted bool
 }
 
-type customerProfileUploader struct{}
+type customerProfileUploader struct {
+	filenames []string
+	err       error
+}
 
-func (customerProfileUploader) Upload(_ context.Context, image customerprofile.ImageUpload) (customerprofile.UploadedImage, error) {
+func (uploader *customerProfileUploader) Upload(_ context.Context, image customerprofile.ImageUpload) (customerprofile.UploadedImage, error) {
+	uploader.filenames = append(uploader.filenames, image.Filename)
+	if uploader.err != nil {
+		return customerprofile.UploadedImage{}, uploader.err
+	}
 	return customerprofile.UploadedImage{
 		ID:  image.Filename,
 		URL: "https://i.ibb.co/" + image.Filename + "/image.jpg",
@@ -37,8 +46,8 @@ func (repository *customerProfileRepository) ProfileExistsByUserID(context.Conte
 }
 
 func (repository *customerProfileRepository) CreateProfile(_ context.Context, profile customers.Profile) (customers.Profile, error) {
-	repository.profile = profile
 	profile.ID = 14
+	repository.profile = profile
 	return profile, nil
 }
 
@@ -48,11 +57,22 @@ func (repository *customerProfileRepository) ProfileByUserID(_ context.Context, 
 	return profile, nil
 }
 
+func (repository *customerProfileRepository) UpdateProfileByUserID(_ context.Context, profile customers.Profile) (customers.Profile, error) {
+	repository.profile = profile
+	return profile, nil
+}
+
+func (repository *customerProfileRepository) DeleteProfile(context.Context, int64) error {
+	repository.deleted = true
+	return nil
+}
+
 func TestCreateCustomerProfileUsesAuthenticatedUserID(t *testing.T) {
 	userStore := &testStore{user: users.User{ID: 7, Username: "alice", Email: "alice@example.com", IsActive: true}}
 	repository := &customerProfileRepository{}
+	uploader := &customerProfileUploader{}
 	tokens := auth.NewTokenManager([]byte("0123456789abcdef0123456789abcdef"), "issuer", "audience", time.Minute)
-	server := NewWithCustomerProfiles(userStore, testPinger{}, tokens, "", customerprofile.NewService(repository, customerProfileUploader{}))
+	server := NewWithCustomerProfiles(userStore, testPinger{}, tokens, "", customerprofile.NewService(repository, uploader))
 	token, _, err := tokens.Issue(userStore.user.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -71,6 +91,15 @@ func TestCreateCustomerProfileUsesAuthenticatedUserID(t *testing.T) {
 	if repository.profile.KTPImageID == nil || repository.profile.KTPImageURL == nil {
 		t.Fatal("response profile should include image ID and URL")
 	}
+	wantFilenames := []string{"alice_ktp", "alice_selfie", "alice_payslip"}
+	if len(uploader.filenames) != len(wantFilenames) {
+		t.Fatalf("uploaded filenames = %v, want %v", uploader.filenames, wantFilenames)
+	}
+	for i, filename := range wantFilenames {
+		if uploader.filenames[i] != filename {
+			t.Errorf("uploaded filename[%d] = %q, want %q", i, uploader.filenames[i], filename)
+		}
+	}
 
 	getRequest := httptest.NewRequest(http.MethodGet, "/api/v1/customers/profile", nil)
 	getRequest.Header.Set("Authorization", "Bearer "+token)
@@ -81,6 +110,57 @@ func TestCreateCustomerProfileUsesAuthenticatedUserID(t *testing.T) {
 	}
 	if !strings.Contains(getResponse.Body.String(), "ktp_image_url") {
 		t.Fatal("GET response should include image URL for the frontend")
+	}
+}
+
+func TestUpdateAndDeleteOwnCustomerProfile(t *testing.T) {
+	userStore := &testStore{user: users.User{ID: 7, Username: "alice", Email: "alice@example.com", IsActive: true}}
+	repository := &customerProfileRepository{profile: customers.Profile{UserID: 7, NIK: "1234567890123456"}}
+	tokens := auth.NewTokenManager([]byte("0123456789abcdef0123456789abcdef"), "issuer", "audience", time.Minute)
+	server := NewWithCustomerProfiles(userStore, testPinger{}, tokens, "", customerprofile.NewService(repository, &customerProfileUploader{}))
+	token, _, err := tokens.Issue(userStore.user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	request := httptest.NewRequest(http.MethodPatch, "/api/v1/customers/profile", strings.NewReader(`{"address":"Jalan Baru"}`))
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Authorization", "Bearer "+token)
+	response := httptest.NewRecorder()
+	server.Handler().ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("PATCH status = %d, want %d; body: %s", response.Code, http.StatusOK, response.Body.String())
+	}
+	if repository.profile.Address == nil || *repository.profile.Address != "Jalan Baru" {
+		t.Fatalf("updated address = %v, want Jalan Baru", repository.profile.Address)
+	}
+
+	deleteRequest := httptest.NewRequest(http.MethodDelete, "/api/v1/customers/profile", nil)
+	deleteRequest.Header.Set("Authorization", "Bearer "+token)
+	deleteResponse := httptest.NewRecorder()
+	server.Handler().ServeHTTP(deleteResponse, deleteRequest)
+	if deleteResponse.Code != http.StatusNoContent || !repository.deleted {
+		t.Fatalf("DELETE status = %d, deleted = %t; want 204 and deleted profile", deleteResponse.Code, repository.deleted)
+	}
+}
+
+func TestCreateCustomerProfileReturnsBadGatewayWhenImageUploadFails(t *testing.T) {
+	userStore := &testStore{user: users.User{ID: 7, Username: "alice", Email: "alice@example.com", IsActive: true}}
+	repository := &customerProfileRepository{}
+	uploader := &customerProfileUploader{err: errors.New("ImgBB returned HTTP status 400")}
+	tokens := auth.NewTokenManager([]byte("0123456789abcdef0123456789abcdef"), "issuer", "audience", time.Minute)
+	server := NewWithCustomerProfiles(userStore, testPinger{}, tokens, "", customerprofile.NewService(repository, uploader))
+	token, _, err := tokens.Issue(userStore.user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	request := newMultipartProfileRequest(t, false)
+	request.Header.Set("Authorization", "Bearer "+token)
+	response := httptest.NewRecorder()
+	server.Handler().ServeHTTP(response, request)
+	if response.Code != http.StatusBadGateway || !strings.Contains(response.Body.String(), `"code":"image_upload_failed"`) {
+		t.Fatalf("status = %d, body = %s; want 502 image_upload_failed", response.Code, response.Body.String())
 	}
 }
 

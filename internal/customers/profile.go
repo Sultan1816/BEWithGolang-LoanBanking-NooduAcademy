@@ -96,3 +96,50 @@ func (store *Store) ProfileByUserID(ctx context.Context, userID int64) (Profile,
 	}
 	return profile, err
 }
+
+func (store *Store) UpdateProfileByUserID(ctx context.Context, profile Profile) (Profile, error) {
+	err := store.db.QueryRowContext(ctx,
+		`UPDATE customers
+		 SET nik = $2, address = $3, date_of_birth = $4, monthly_income = $5,
+		     phone = $6, current_address = $7, mother_maiden_name = $8,
+		     occupation = $9, place_of_birth = $10, account_number = $11,
+		     account_holder_name = $12
+		 WHERE user_id = $1
+		 RETURNING id, user_id, nik, address, date_of_birth, monthly_income, phone,
+		           current_address, mother_maiden_name, occupation, place_of_birth,
+		           ktp_image_id, ktp_image_path, selfie_image_id, selfie_image_path,
+		           payslip_image_id, payslip_image_path,
+		           account_number, account_holder_name, current_total_debt, created_at`,
+		profile.UserID, profile.NIK, profile.Address, profile.DateOfBirth,
+		profile.MonthlyIncome, profile.Phone, profile.CurrentAddress,
+		profile.MotherMaidenName, profile.Occupation, profile.PlaceOfBirth,
+		profile.AccountNumber, profile.AccountHolderName,
+	).Scan(
+		&profile.ID, &profile.UserID, &profile.NIK, &profile.Address,
+		&profile.DateOfBirth, &profile.MonthlyIncome, &profile.Phone,
+		&profile.CurrentAddress, &profile.MotherMaidenName, &profile.Occupation,
+		&profile.PlaceOfBirth, &profile.KTPImageID, &profile.KTPImageURL,
+		&profile.SelfieImageID, &profile.SelfieImageURL, &profile.PayslipImageID,
+		&profile.PayslipImageURL, &profile.AccountNumber, &profile.AccountHolderName,
+		&profile.CurrentTotalDebt, &profile.CreatedAt,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Profile{}, ErrNotFound
+	}
+	return profile, err
+}
+
+func (store *Store) DeleteProfile(ctx context.Context, userID int64) error {
+	result, err := store.db.ExecContext(ctx, `DELETE FROM customers WHERE user_id = $1`, userID)
+	if err != nil {
+		return err
+	}
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if rowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}

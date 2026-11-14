@@ -8,7 +8,10 @@ import (
 	"noodu-login-service/internal/customers"
 )
 
-var ErrInvalidImage = errors.New("gambar profil tidak valid")
+var (
+	ErrInvalidImage      = errors.New("gambar profil tidak valid")
+	ErrImageUploadFailed = errors.New("unggah gambar profil gagal")
+)
 
 type ImageUpload struct {
 	Filename    string
@@ -57,7 +60,7 @@ func (service *Service) uploadDocuments(ctx context.Context, profile customers.P
 	for _, upload := range uploads {
 		image, err := service.uploader.Upload(ctx, upload.input)
 		if err != nil {
-			return customers.Profile{}, fmt.Errorf("upload profile image: %w", err)
+			return customers.Profile{}, fmt.Errorf("%w: %w", ErrImageUploadFailed, err)
 		}
 		upload.set(image)
 	}

@@ -63,6 +63,8 @@ func (server *Server) Handler() http.Handler {
 	if server.customerProfiles != nil {
 		mux.Handle("POST /api/v1/customers/profile", server.requireAuth(http.HandlerFunc(server.createCustomerProfile)))
 		mux.Handle("GET /api/v1/customers/profile", server.requireAuth(http.HandlerFunc(server.getCustomerProfile)))
+		mux.Handle("PATCH /api/v1/customers/profile", server.requireAuth(http.HandlerFunc(server.updateCustomerProfile)))
+		mux.Handle("DELETE /api/v1/customers/profile", server.requireAuth(http.HandlerFunc(server.deleteCustomerProfile)))
 	}
 	return server.securityHeaders(server.cors(mux))
 }

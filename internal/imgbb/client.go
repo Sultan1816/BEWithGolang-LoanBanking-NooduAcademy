@@ -32,6 +32,13 @@ type uploadResponse struct {
 	} `json:"data"`
 }
 
+type uploadErrorResponse struct {
+	Error struct {
+		Code    int    `json:"code"`
+		Message string `json:"message"`
+	} `json:"error"`
+}
+
 func NewClient(apiKey string) *Client {
 	return &Client{
 		apiKey: strings.TrimSpace(apiKey),
@@ -61,6 +68,9 @@ func (client *Client) Upload(ctx context.Context, image customerprofile.ImageUpl
 	}
 	query := endpoint.Query()
 	query.Set("key", client.apiKey)
+	if image.Filename != "" {
+		query.Set("name", image.Filename)
+	}
 	endpoint.RawQuery = query.Encode()
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.String(), &body)
 	if err != nil {
@@ -74,6 +84,28 @@ func (client *Client) Upload(ctx context.Context, image customerprofile.ImageUpl
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
+		body, err := io.ReadAll(io.LimitReader(response.Body, 4<<10))
+		if err != nil {
+			return customerprofile.UploadedImage{}, fmt.Errorf("ImgBB returned HTTP status %d and its error response could not be read: %w", response.StatusCode, err)
+		}
+		var apiError uploadErrorResponse
+		if json.Unmarshal(body, &apiError) == nil && apiError.Error.Message != "" {
+			message := strings.Map(func(character rune) rune {
+				if character < ' ' {
+					return ' '
+				}
+				return character
+			}, apiError.Error.Message)
+			if len(message) > 512 {
+				message = message[:512]
+			}
+			return customerprofile.UploadedImage{}, fmt.Errorf(
+				"ImgBB returned HTTP status %d (error code %d): %s",
+				response.StatusCode,
+				apiError.Error.Code,
+				strings.TrimSpace(message),
+			)
+		}
 		return customerprofile.UploadedImage{}, fmt.Errorf("ImgBB returned HTTP status %d", response.StatusCode)
 	}
 

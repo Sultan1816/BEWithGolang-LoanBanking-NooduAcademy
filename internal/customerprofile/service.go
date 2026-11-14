@@ -21,10 +21,26 @@ type Repository interface {
 	ProfileExistsByUserID(context.Context, int64) (bool, error)
 	CreateProfile(context.Context, customers.Profile) (customers.Profile, error)
 	ProfileByUserID(context.Context, int64) (customers.Profile, error)
+	UpdateProfileByUserID(context.Context, customers.Profile) (customers.Profile, error)
+	DeleteProfile(context.Context, int64) error
 }
 
 type CreateInput struct {
 	NIK               string   `json:"nik"`
+	Address           *string  `json:"address"`
+	DateOfBirth       *string  `json:"date_of_birth"`
+	MonthlyIncome     *float64 `json:"monthly_income"`
+	Phone             *string  `json:"phone"`
+	CurrentAddress    *string  `json:"current_address"`
+	MotherMaidenName  *string  `json:"mother_maiden_name"`
+	Occupation        *string  `json:"occupation"`
+	PlaceOfBirth      *string  `json:"place_of_birth"`
+	AccountNumber     *string  `json:"account_number"`
+	AccountHolderName *string  `json:"account_holder_name"`
+}
+
+type UpdateInput struct {
+	NIK               *string  `json:"nik"`
 	Address           *string  `json:"address"`
 	DateOfBirth       *string  `json:"date_of_birth"`
 	MonthlyIncome     *float64 `json:"monthly_income"`
@@ -106,6 +122,89 @@ func (service *Service) ByUserID(ctx context.Context, userID int64) (customers.P
 		return customers.Profile{}, fmt.Errorf("get customer profile: %w", err)
 	}
 	return profile, nil
+}
+
+func (service *Service) Update(ctx context.Context, userID int64, input UpdateInput) (customers.Profile, error) {
+	if userID <= 0 ||
+		(input.NIK == nil && input.Address == nil && input.DateOfBirth == nil &&
+			input.MonthlyIncome == nil && input.Phone == nil && input.CurrentAddress == nil &&
+			input.MotherMaidenName == nil && input.Occupation == nil && input.PlaceOfBirth == nil &&
+			input.AccountNumber == nil && input.AccountHolderName == nil) {
+		return customers.Profile{}, ErrInvalidInput
+	}
+	if input.NIK != nil {
+		nik := strings.TrimSpace(*input.NIK)
+		if len(nik) != 16 || !allDigits(nik) {
+			return customers.Profile{}, ErrInvalidInput
+		}
+		input.NIK = &nik
+	}
+	if input.MonthlyIncome != nil && (*input.MonthlyIncome < 0 || math.IsNaN(*input.MonthlyIncome) || math.IsInf(*input.MonthlyIncome, 0)) {
+		return customers.Profile{}, ErrInvalidInput
+	}
+
+	var dateOfBirth *time.Time
+	if input.DateOfBirth != nil && strings.TrimSpace(*input.DateOfBirth) != "" {
+		parsed, err := time.Parse("2006-01-02", strings.TrimSpace(*input.DateOfBirth))
+		if err != nil || parsed.After(time.Now()) {
+			return customers.Profile{}, ErrInvalidInput
+		}
+		dateOfBirth = &parsed
+	}
+
+	profile, err := service.repository.ProfileByUserID(ctx, userID)
+	if err != nil {
+		return customers.Profile{}, fmt.Errorf("get customer profile for update: %w", err)
+	}
+	if input.NIK != nil {
+		profile.NIK = *input.NIK
+	}
+	if input.Address != nil {
+		profile.Address = cleanOptional(input.Address)
+	}
+	if input.DateOfBirth != nil {
+		profile.DateOfBirth = dateOfBirth
+	}
+	if input.MonthlyIncome != nil {
+		profile.MonthlyIncome = input.MonthlyIncome
+	}
+	if input.Phone != nil {
+		profile.Phone = cleanOptional(input.Phone)
+	}
+	if input.CurrentAddress != nil {
+		profile.CurrentAddress = cleanOptional(input.CurrentAddress)
+	}
+	if input.MotherMaidenName != nil {
+		profile.MotherMaidenName = cleanOptional(input.MotherMaidenName)
+	}
+	if input.Occupation != nil {
+		profile.Occupation = cleanOptional(input.Occupation)
+	}
+	if input.PlaceOfBirth != nil {
+		profile.PlaceOfBirth = cleanOptional(input.PlaceOfBirth)
+	}
+	if input.AccountNumber != nil {
+		profile.AccountNumber = cleanOptional(input.AccountNumber)
+	}
+	if input.AccountHolderName != nil {
+		profile.AccountHolderName = cleanOptional(input.AccountHolderName)
+	}
+
+	updated, err := service.repository.UpdateProfileByUserID(ctx, profile)
+	if err != nil {
+		return customers.Profile{}, fmt.Errorf("update customer profile: %w", err)
+	}
+	return updated, nil
+}
+
+func (service *Service) Delete(ctx context.Context, userID int64) error {
+	if userID <= 0 {
+		return ErrInvalidInput
+	}
+	if err := service.repository.DeleteProfile(ctx, userID); err != nil {
+		return fmt.Errorf("delete customer profile: %w", err)
+	}
+	return nil
 }
 
 func cleanOptional(value *string) *string {

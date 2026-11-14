@@ -39,12 +39,16 @@ Perintah `create-user` meminta password dua kali tanpa menampilkannya dan menyim
 - `PATCH /api/v1/auth/me`: mengubah `username` dan/atau `email` akun sendiri
 - `POST /api/v1/customers/profile`: mengisi profil customer dan mengunggah dokumen setelah login/register
 - `GET /api/v1/customers/profile`: membaca profil beserta URL dan ID gambar untuk frontend
+- `PATCH /api/v1/customers/profile`: mengubah field profil customer milik akun sendiri
+- `DELETE /api/v1/customers/profile`: menghapus profil customer milik akun sendiri
 - `DELETE /api/v1/auth/me`: menghapus permanen akun sendiri (hard delete)
 - `DELETE /api/v1/auth/account`: hard delete dengan verifikasi email dan password, termasuk akun yang sudah soft-deleted
 
 Semua endpoint `/api/v1/auth/me` memerlukan header `Authorization: Bearer <access_token>`. Token didapat dari respons register atau login. Belum ada endpoint untuk mendaftar atau menghapus semua user; akses tersebut perlu role admin.
 
 Endpoint profil customer memerlukan bearer token dari respons register atau login. Satu akun hanya dapat membuat satu profil; `user_id` diambil dari token, bukan dari body. `nik` wajib berisi 16 digit. Kolom profil lain bersifat opsional sesuai skema database; `date_of_birth` menggunakan format `YYYY-MM-DD` dan `monthly_income` tidak boleh negatif. Upload membutuhkan tiga file JPEG/PNG: `ktp_image`, `selfie_image`, dan `payslip_image`, maksimal 8 MiB per gambar. ImgBB menyimpan gambar di layanannya; tautan gambar dapat dilihat siapa pun yang memilikinya. Jangan gunakan untuk data produksi sebelum meninjau kebijakan privasi, kontrol akses, retensi, dan kepatuhan yang berlaku.
+
+Semua endpoint customer hanya mengakses profil milik user dari bearer token; tidak ada endpoint daftar customer lintas user. Contoh request dan response tersedia di [API_ENDPOINTS.md](./API_ENDPOINTS.md).
 
 ### Thunder Client
 

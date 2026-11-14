@@ -8,6 +8,7 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
+	"log"
 	"mime/multipart"
 	"net/http"
 	"strconv"
@@ -45,6 +46,10 @@ func (server *Server) createCustomerProfile(w http.ResponseWriter, request *http
 		return
 	}
 
+	documents.KTP.Filename = user.Username + "_ktp"
+	documents.Selfie.Filename = user.Username + "_selfie"
+	documents.Payslip.Filename = user.Username + "_payslip"
+
 	profile, err := server.customerProfiles.Create(request.Context(), userID, input, documents)
 	if errors.Is(err, customerprofile.ErrInvalidInput) {
 		writeError(w, http.StatusBadRequest, "invalid_profile", "NIK harus 16 digit, tanggal lahir harus YYYY-MM-DD, dan penghasilan tidak boleh negatif")
@@ -58,7 +63,13 @@ func (server *Server) createCustomerProfile(w http.ResponseWriter, request *http
 		writeError(w, http.StatusConflict, "profile_exists", "Profil customer atau NIK sudah terdaftar")
 		return
 	}
+	if errors.Is(err, customerprofile.ErrImageUploadFailed) {
+		log.Printf("upload customer profile image for user %d: %v", userID, err)
+		writeError(w, http.StatusBadGateway, "image_upload_failed", "Layanan penyimpanan gambar gagal menerima upload")
+		return
+	}
 	if err != nil {
+		log.Printf("create customer profile for user %d: %v", userID, err)
 		writeError(w, http.StatusInternalServerError, "internal_error", "Profil customer tidak dapat disimpan")
 		return
 	}
@@ -88,6 +99,70 @@ func (server *Server) getCustomerProfile(w http.ResponseWriter, request *http.Re
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"data": profile})
+}
+
+func (server *Server) updateCustomerProfile(w http.ResponseWriter, request *http.Request) {
+	var input customerprofile.UpdateInput
+	if err := decodeJSON(w, request, &input); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", "Body harus berupa JSON profil yang valid")
+		return
+	}
+
+	userID := authenticatedUserID(request)
+	user, err := server.store.ByID(request.Context(), userID)
+	if errors.Is(err, users.ErrNotFound) || (err == nil && !user.IsActive) {
+		writeError(w, http.StatusUnauthorized, "invalid_token", "Token tidak berlaku")
+		return
+	}
+	if err != nil {
+		log.Printf("load user %d for customer profile update: %v", userID, err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "Permintaan tidak dapat diproses")
+		return
+	}
+
+	profile, err := server.customerProfiles.Update(request.Context(), userID, input)
+	if errors.Is(err, customerprofile.ErrInvalidInput) {
+		writeError(w, http.StatusBadRequest, "invalid_profile", "Minimal satu field harus dikirim; NIK harus 16 digit, tanggal lahir YYYY-MM-DD, dan penghasilan tidak boleh negatif")
+		return
+	}
+	if errors.Is(err, customers.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "profile_not_found", "Profil customer belum diisi")
+		return
+	}
+	if isUniqueViolation(err) {
+		writeError(w, http.StatusConflict, "profile_conflict", "NIK sudah terdaftar")
+		return
+	}
+	if err != nil {
+		log.Printf("update customer profile for user %d: %v", userID, err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "Profil customer tidak dapat diperbarui")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"data": profile})
+}
+
+func (server *Server) deleteCustomerProfile(w http.ResponseWriter, request *http.Request) {
+	userID := authenticatedUserID(request)
+	user, err := server.store.ByID(request.Context(), userID)
+	if errors.Is(err, users.ErrNotFound) || (err == nil && !user.IsActive) {
+		writeError(w, http.StatusUnauthorized, "invalid_token", "Token tidak berlaku")
+		return
+	}
+	if err != nil {
+		log.Printf("load user %d for customer profile deletion: %v", userID, err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "Permintaan tidak dapat diproses")
+		return
+	}
+
+	if err := server.customerProfiles.Delete(request.Context(), userID); errors.Is(err, customers.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "profile_not_found", "Profil customer belum diisi")
+		return
+	} else if err != nil {
+		log.Printf("delete customer profile for user %d: %v", userID, err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "Profil customer tidak dapat dihapus")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func parseCustomerProfileForm(w http.ResponseWriter, request *http.Request) (customerprofile.CreateInput, customerprofile.Documents, error) {

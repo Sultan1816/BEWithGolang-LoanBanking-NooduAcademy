@@ -13,14 +13,20 @@ type testRepository struct {
 	profile customers.Profile
 	err     error
 	created bool
+	updated bool
+	deleted bool
 }
 
 type testUploader struct {
 	calls int
+	err   error
 }
 
 func (uploader *testUploader) Upload(_ context.Context, image ImageUpload) (UploadedImage, error) {
 	uploader.calls++
+	if uploader.err != nil {
+		return UploadedImage{}, uploader.err
+	}
 	return UploadedImage{
 		ID:  image.Filename,
 		URL: "https://i.ibb.co/" + image.Filename + "/image.jpg",
@@ -43,6 +49,17 @@ func (repository *testRepository) CreateProfile(_ context.Context, profile custo
 
 func (repository *testRepository) ProfileByUserID(context.Context, int64) (customers.Profile, error) {
 	return repository.profile, repository.err
+}
+
+func (repository *testRepository) UpdateProfileByUserID(_ context.Context, profile customers.Profile) (customers.Profile, error) {
+	repository.updated = true
+	repository.profile = profile
+	return profile, repository.err
+}
+
+func (repository *testRepository) DeleteProfile(context.Context, int64) error {
+	repository.deleted = true
+	return repository.err
 }
 
 func testDocuments() Documents {
@@ -126,6 +143,61 @@ func TestCreateRejectsExistingProfile(t *testing.T) {
 	}
 	if uploader.calls != 0 {
 		t.Fatal("existing profile must not trigger image uploads")
+	}
+}
+
+func TestUpdateChangesOnlyProvidedFields(t *testing.T) {
+	repository := &testRepository{profile: customers.Profile{
+		UserID: 7,
+		NIK:    "1234567890123456",
+	}}
+	service := NewService(repository, &testUploader{})
+	address := "  Jalan Baru "
+	updated, err := service.Update(context.Background(), 7, UpdateInput{Address: &address})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !repository.updated || updated.NIK != "1234567890123456" {
+		t.Fatalf("profile update did not preserve unchanged values: %+v", updated)
+	}
+	if updated.Address == nil || *updated.Address != "Jalan Baru" {
+		t.Fatalf("address = %v, want trimmed address", updated.Address)
+	}
+}
+
+func TestUpdateRejectsInvalidNIK(t *testing.T) {
+	repository := &testRepository{profile: customers.Profile{UserID: 7, NIK: "1234567890123456"}}
+	service := NewService(repository, &testUploader{})
+	nik := "123"
+	if _, err := service.Update(context.Background(), 7, UpdateInput{NIK: &nik}); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("update error = %v, want ErrInvalidInput", err)
+	}
+	if repository.updated {
+		t.Fatal("invalid update must not be persisted")
+	}
+}
+
+func TestDeleteProfile(t *testing.T) {
+	repository := &testRepository{}
+	service := NewService(repository, &testUploader{})
+	if err := service.Delete(context.Background(), 7); err != nil {
+		t.Fatal(err)
+	}
+	if !repository.deleted {
+		t.Fatal("profile should be deleted")
+	}
+}
+
+func TestCreateWrapsImageUploadFailure(t *testing.T) {
+	repository := &testRepository{}
+	uploader := &testUploader{err: errors.New("ImgBB returned HTTP status 400")}
+	service := NewService(repository, uploader)
+	_, err := service.Create(context.Background(), 7, CreateInput{NIK: "1234567890123456"}, testDocuments())
+	if !errors.Is(err, ErrImageUploadFailed) {
+		t.Fatalf("create error = %v, want ErrImageUploadFailed", err)
+	}
+	if repository.created {
+		t.Fatal("profile must not be persisted when image upload fails")
 	}
 }
 

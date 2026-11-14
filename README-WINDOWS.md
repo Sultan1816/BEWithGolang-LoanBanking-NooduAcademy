@@ -74,7 +74,7 @@ DBCode menyimpan kredensial koneksinya secara terpisah; aplikasi membaca `DATABA
 
 Migrasi pertama menambahkan index unik case-insensitive pada username dan email. Migrasi kedua memindahkan akun lama dari `auth_users` ke `users` dan menghapus `auth_users`. Jika menemukan bentrok ID, username, atau email, migrasi kedua berhenti tanpa menghapus tabel lama. Jika migrasi gagal, jalankan `ROLLBACK;` sebelum mengulang.
 
-Endpoint `POST /api/v1/customers/profile` menggunakan multipart form dengan file `ktp_image`, `selfie_image`, dan `payslip_image`. Endpoint `GET /api/v1/customers/profile` mengembalikan URL ImgBB untuk ditampilkan frontend. File dikirim ke ImgBB, jadi pahami bahwa pemilik tautan dapat melihat gambar tersebut.
+Endpoint `POST /api/v1/customers/profile` menggunakan multipart form dengan file `ktp_image`, `selfie_image`, dan `payslip_image`. Endpoint `GET /api/v1/customers/profile` mengembalikan URL ImgBB untuk ditampilkan frontend. Endpoint `PATCH` memperbarui field profil yang dikirim, sedangkan `DELETE` menghapus profil milik user sendiri. Semua endpoint customer memerlukan bearer token. File dikirim ke ImgBB, jadi pahami bahwa pemilik tautan dapat melihat gambar tersebut.
 
 Tidak perlu memasang PostgreSQL lokal jika memakai database cloud. Migrasi tidak berjalan otomatis saat server dimulai.
 
