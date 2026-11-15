@@ -72,7 +72,7 @@ func TestCreateCustomerProfileUsesAuthenticatedUserID(t *testing.T) {
 	repository := &customerProfileRepository{}
 	uploader := &customerProfileUploader{}
 	tokens := auth.NewTokenManager([]byte("0123456789abcdef0123456789abcdef"), "issuer", "audience", time.Minute)
-	server := NewWithCustomerProfiles(userStore, testPinger{}, tokens, "", customerprofile.NewService(repository, uploader))
+	server := NewWithCustomerProfiles(userStore, testPinger{}, tokens, "", customerprofile.NewService(repository, uploader), nil)
 	token, _, err := tokens.Issue(userStore.user.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -117,7 +117,7 @@ func TestUpdateAndDeleteOwnCustomerProfile(t *testing.T) {
 	userStore := &testStore{user: users.User{ID: 7, Username: "alice", Email: "alice@example.com", IsActive: true}}
 	repository := &customerProfileRepository{profile: customers.Profile{UserID: 7, NIK: "1234567890123456"}}
 	tokens := auth.NewTokenManager([]byte("0123456789abcdef0123456789abcdef"), "issuer", "audience", time.Minute)
-	server := NewWithCustomerProfiles(userStore, testPinger{}, tokens, "", customerprofile.NewService(repository, &customerProfileUploader{}))
+	server := NewWithCustomerProfiles(userStore, testPinger{}, tokens, "", customerprofile.NewService(repository, &customerProfileUploader{}), nil)
 	token, _, err := tokens.Issue(userStore.user.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -149,7 +149,7 @@ func TestCreateCustomerProfileReturnsBadGatewayWhenImageUploadFails(t *testing.T
 	repository := &customerProfileRepository{}
 	uploader := &customerProfileUploader{err: errors.New("ImgBB returned HTTP status 400")}
 	tokens := auth.NewTokenManager([]byte("0123456789abcdef0123456789abcdef"), "issuer", "audience", time.Minute)
-	server := NewWithCustomerProfiles(userStore, testPinger{}, tokens, "", customerprofile.NewService(repository, uploader))
+	server := NewWithCustomerProfiles(userStore, testPinger{}, tokens, "", customerprofile.NewService(repository, uploader), nil)
 	token, _, err := tokens.Issue(userStore.user.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -205,4 +205,62 @@ func newMultipartProfileRequest(t *testing.T, includeUserID bool) *http.Request 
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/customers/profile", &body)
 	request.Header.Set("Content-Type", writer.FormDataContentType())
 	return request
+}
+
+func TestUpdateCustomerProfileImages(t *testing.T) {
+	oldKTPID := "old_ktp"
+	oldKTPURL := "https://i.ibb.co/old_ktp/image.jpg"
+	userStore := &testStore{user: users.User{ID: 7, Username: "alice", Email: "alice@example.com", IsActive: true}}
+	repository := &customerProfileRepository{profile: customers.Profile{
+		ID:          14,
+		UserID:      7,
+		NIK:         "1234567890123456",
+		KTPImageID:  &oldKTPID,
+		KTPImageURL: &oldKTPURL,
+	}}
+	uploader := &customerProfileUploader{}
+	tokens := auth.NewTokenManager([]byte("0123456789abcdef0123456789abcdef"), "issuer", "audience", time.Minute)
+	server := NewWithCustomerProfiles(userStore, testPinger{}, tokens, "", customerprofile.NewService(repository, uploader), nil)
+	token, _, err := tokens.Issue(userStore.user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Buat single file multipart form untuk mengupdate selfie_image saja
+	var body bytes.Buffer
+	var imageBytes bytes.Buffer
+	testImage := image.NewRGBA(image.Rect(0, 0, 1, 1))
+	testImage.Set(0, 0, color.White)
+	if err := png.Encode(&imageBytes, testImage); err != nil {
+		t.Fatal(err)
+	}
+	writer := multipart.NewWriter(&body)
+	part, err := writer.CreateFormFile("selfie_image", "new_selfie.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := part.Write(imageBytes.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Test PATCH /api/v1/customers/profile/images
+	req := httptest.NewRequest(http.MethodPatch, "/api/v1/customers/profile/images", &body)
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp := httptest.NewRecorder()
+	server.Handler().ServeHTTP(resp, req)
+
+	if resp.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d; body: %s", resp.Code, http.StatusOK, resp.Body.String())
+	}
+	if repository.profile.SelfieImageURL == nil || !strings.Contains(*repository.profile.SelfieImageURL, "alice_selfie") {
+		t.Fatalf("selfie_image_url = %v, want url containing alice_selfie", repository.profile.SelfieImageURL)
+	}
+	// KTP lama harus tetap ada tidak tertimpa
+	if repository.profile.KTPImageID == nil || *repository.profile.KTPImageID != "old_ktp" {
+		t.Fatalf("ktp_image_id was overwritten: %v", repository.profile.KTPImageID)
+	}
 }

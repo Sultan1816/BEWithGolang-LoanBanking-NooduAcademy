@@ -102,6 +102,11 @@ func (server *Server) getCustomerProfile(w http.ResponseWriter, request *http.Re
 }
 
 func (server *Server) updateCustomerProfile(w http.ResponseWriter, request *http.Request) {
+	if strings.HasPrefix(request.Header.Get("Content-Type"), "multipart/form-data") {
+		server.updateCustomerProfileImages(w, request)
+		return
+	}
+
 	var input customerprofile.UpdateInput
 	if err := decodeJSON(w, request, &input); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request", "Body harus berupa JSON profil yang valid")
@@ -163,6 +168,102 @@ func (server *Server) deleteCustomerProfile(w http.ResponseWriter, request *http
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (server *Server) updateCustomerProfileImages(w http.ResponseWriter, request *http.Request) {
+	if !strings.HasPrefix(request.Header.Get("Content-Type"), "multipart/form-data") {
+		writeError(w, http.StatusBadRequest, "invalid_request", "Content-Type harus multipart/form-data")
+		return
+	}
+	request.Body = http.MaxBytesReader(w, request.Body, maxProfileRequestSize)
+	if err := request.ParseMultipartForm(1 << 20); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", "form multipart tidak valid atau ukuran request terlalu besar")
+		return
+	}
+	defer func() {
+		if request.MultipartForm != nil {
+			_ = request.MultipartForm.RemoveAll()
+		}
+	}()
+
+	ktp, err := parseOptionalProfileImage(request.MultipartForm, "ktp_image")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_image", err.Error())
+		return
+	}
+	selfie, err := parseOptionalProfileImage(request.MultipartForm, "selfie_image")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_image", err.Error())
+		return
+	}
+	payslip, err := parseOptionalProfileImage(request.MultipartForm, "payslip_image")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_image", err.Error())
+		return
+	}
+
+	if ktp == nil && selfie == nil && payslip == nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", "Minimal satu gambar (ktp_image, selfie_image, atau payslip_image) harus disertakan")
+		return
+	}
+
+	userID := authenticatedUserID(request)
+	user, err := server.store.ByID(request.Context(), userID)
+	if errors.Is(err, users.ErrNotFound) || (err == nil && !user.IsActive) {
+		writeError(w, http.StatusUnauthorized, "invalid_token", "Token tidak berlaku")
+		return
+	}
+	if err != nil {
+		log.Printf("load user %d for customer profile image update: %v", userID, err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "Permintaan tidak dapat diproses")
+		return
+	}
+
+	input := customerprofile.UpdateImagesInput{
+		KTP:     ktp,
+		Selfie:  selfie,
+		Payslip: payslip,
+	}
+
+	profile, err := server.customerProfiles.UpdateImages(request.Context(), userID, user.Username, input)
+	if errors.Is(err, customerprofile.ErrInvalidInput) {
+		writeError(w, http.StatusBadRequest, "invalid_request", "Minimal satu gambar harus disertakan")
+		return
+	}
+	if errors.Is(err, customerprofile.ErrInvalidImage) {
+		writeError(w, http.StatusBadRequest, "invalid_image", "Gambar wajib berupa format JPEG atau PNG dengan ukuran maksimal 8 MiB per gambar")
+		return
+	}
+	if errors.Is(err, customers.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "profile_not_found", "Profil customer belum diisi")
+		return
+	}
+	if errors.Is(err, customerprofile.ErrImageUploadFailed) {
+		log.Printf("upload updated image for user %d: %v", userID, err)
+		writeError(w, http.StatusBadGateway, "image_upload_failed", "Layanan penyimpanan gambar gagal menerima upload")
+		return
+	}
+	if err != nil {
+		log.Printf("update customer profile images for user %d: %v", userID, err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "Gambar profil customer tidak dapat diperbarui")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{"data": profile})
+}
+
+func parseOptionalProfileImage(form *multipart.Form, field string) (*customerprofile.ImageUpload, error) {
+	if form == nil || len(form.File[field]) == 0 {
+		return nil, nil
+	}
+	if len(form.File[field]) > 1 {
+		return nil, fmt.Errorf("%s hanya boleh berisi satu file gambar", field)
+	}
+	img, err := readProfileImage(form, field)
+	if err != nil {
+		return nil, err
+	}
+	return &img, nil
 }
 
 func parseCustomerProfileForm(w http.ResponseWriter, request *http.Request) (customerprofile.CreateInput, customerprofile.Documents, error) {

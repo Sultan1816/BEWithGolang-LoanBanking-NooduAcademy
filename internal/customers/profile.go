@@ -103,7 +103,10 @@ func (store *Store) UpdateProfileByUserID(ctx context.Context, profile Profile) 
 		 SET nik = $2, address = $3, date_of_birth = $4, monthly_income = $5,
 		     phone = $6, current_address = $7, mother_maiden_name = $8,
 		     occupation = $9, place_of_birth = $10, account_number = $11,
-		     account_holder_name = $12
+		     account_holder_name = $12,
+		     ktp_image_path = $13, ktp_image_id = $14,
+		     selfie_image_path = $15, selfie_image_id = $16,
+		     payslip_image_path = $17, payslip_image_id = $18
 		 WHERE user_id = $1
 		 RETURNING id, user_id, nik, address, date_of_birth, monthly_income, phone,
 		           current_address, mother_maiden_name, occupation, place_of_birth,
@@ -114,6 +117,9 @@ func (store *Store) UpdateProfileByUserID(ctx context.Context, profile Profile) 
 		profile.MonthlyIncome, profile.Phone, profile.CurrentAddress,
 		profile.MotherMaidenName, profile.Occupation, profile.PlaceOfBirth,
 		profile.AccountNumber, profile.AccountHolderName,
+		profile.KTPImageURL, profile.KTPImageID,
+		profile.SelfieImageURL, profile.SelfieImageID,
+		profile.PayslipImageURL, profile.PayslipImageID,
 	).Scan(
 		&profile.ID, &profile.UserID, &profile.NIK, &profile.Address,
 		&profile.DateOfBirth, &profile.MonthlyIncome, &profile.Phone,

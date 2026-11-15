@@ -1,12 +1,85 @@
 $kind: http-request
 description: ""
-url: http:/api/v1/customers/profile
-method: POST
+url: http://127.0.0.1:8080/api/v1/auth/me
+method: PATCH
 body:
-  type: json
-  content: ""
+  type: formdata
+  content:
+    - type: text
+      key: nik
+      value: "3174090707070001"
+      description: ""
+      disabled: false
+    - type: text
+      key: address
+      value: Jalan Pakansari
+      description: ""
+      disabled: false
+    - type: text
+      key: date_of_birth
+      value: 2007-07-07
+      description: ""
+      disabled: false
+    - type: text
+      key: monthly_income
+      value: "7500000"
+      description: ""
+      disabled: false
+    - type: text
+      key: current_address
+      value: Jalan Pakansari No. 09
+      description: ""
+      disabled: false
+    - type: text
+      key: phone
+      value: "081251504948"
+      description: ""
+      disabled: false
+    - type: text
+      key: mother_maiden_name
+      value: Sita
+      description: ""
+      disabled: false
+    - type: text
+      key: occupation
+      value: Karyawan
+      description: ""
+      disabled: false
+    - type: text
+      key: place_of_birth
+      value: Jakarta
+      description: ""
+      disabled: false
+    - type: text
+      key: account_number
+      value: "101112131415"
+      description: ""
+      disabled: false
+    - type: text
+      key: account_holder_name
+      value: Sultan Syarief Usman
+      description: ""
+      disabled: false
+    - type: file
+      key: ktp_image
+      src:
+        - /C:/Users/Sultan Syarief Usman/Downloads/contoh selfie 2.jpg
+      description: ""
+      disabled: false
+    - type: file
+      key: selfie_image
+      src:
+        - /C:/Users/Sultan Syarief Usman/Downloads/contoh selfie 2.jpg
+      description: ""
+      disabled: false
+    - type: file
+      key: payslip_image
+      src:
+        - /C:/Users/Sultan Syarief Usman/Downloads/Contoh slip gaji 2.png
+      description: ""
+      disabled: false
 auth:
   type: bearer
   credentials:
-    token: "{{json_web_token_0o7f}}"
-order: 4000
+    token: "{{json_web_token_0o7p}}"
+order: 5000

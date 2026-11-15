@@ -100,3 +100,32 @@ func (store *Store) Delete(ctx context.Context, id int64) error {
 	}
 	return nil
 }
+
+// FindOrCreateByGoogleEmail mencari user berdasarkan email.
+// Jika belum ada, otomatis membuat user baru tanpa password (khusus Google OAuth).
+// Jika sudah ada, langsung mengembalikan user yang ditemukan.
+func (store *Store) FindOrCreateByGoogleEmail(ctx context.Context, email, username string) (User, error) {
+	email = strings.ToLower(strings.TrimSpace(email))
+
+	// Cek apakah user dengan email ini sudah ada.
+	user, err := store.ByEmail(ctx, email)
+	if err == nil {
+		// User sudah ada → langsung pakai akun yang ada.
+		return user, nil
+	}
+	if !errors.Is(err, ErrNotFound) {
+		return User{}, err
+	}
+
+	// User belum ada → buat akun baru tanpa password.
+	var newUser User
+	err = store.db.QueryRowContext(ctx,
+		`INSERT INTO users (username, email, password_hash, is_active) VALUES ($1, $2, NULL, B'1')
+		 RETURNING id, username, email, COALESCE(is_active = B'1', FALSE)`,
+		strings.TrimSpace(username), email,
+	).Scan(&newUser.ID, &newUser.Username, &newUser.Email, &newUser.IsActive)
+	if err != nil {
+		return User{}, err
+	}
+	return newUser, nil
+}

@@ -10,14 +10,17 @@ import (
 )
 
 type Config struct {
-	DatabaseURL string
-	HTTPAddress string
-	JWTSecret   []byte
-	JWTIssuer   string
-	JWTAudience string
-	JWTTTL      time.Duration
-	CORSOrigin  string
-	ImgBBAPIKey string
+	DatabaseURL        string
+	HTTPAddress        string
+	JWTSecret          []byte
+	JWTIssuer          string
+	JWTAudience        string
+	JWTTTL             time.Duration
+	CORSOrigin         string
+	ImgBBAPIKey        string
+	GoogleClientID     string
+	GoogleClientSecret string
+	GoogleRedirectURL  string
 }
 
 func Load() (Config, error) {
@@ -60,14 +63,21 @@ func Load() (Config, error) {
 		address = "127.0.0.1:8080"
 	}
 
+	googleClientID := strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_ID"))
+	googleClientSecret := strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_SECRET"))
+	googleRedirectURL := strings.TrimSpace(os.Getenv("GOOGLE_REDIRECT_URL"))
+
 	return Config{
-		DatabaseURL: databaseURL,
-		HTTPAddress: address,
-		JWTSecret:   []byte(secret),
-		JWTIssuer:   issuer,
-		JWTAudience: audience,
-		JWTTTL:      ttl,
-		CORSOrigin:  strings.TrimSpace(os.Getenv("CORS_ORIGIN")),
-		ImgBBAPIKey: imgBBAPIKey,
+		DatabaseURL:        databaseURL,
+		HTTPAddress:        address,
+		JWTSecret:          []byte(secret),
+		JWTIssuer:          issuer,
+		JWTAudience:        audience,
+		JWTTTL:             ttl,
+		CORSOrigin:         strings.TrimSpace(os.Getenv("CORS_ORIGIN")),
+		ImgBBAPIKey:        imgBBAPIKey,
+		GoogleClientID:     googleClientID,
+		GoogleClientSecret: googleClientSecret,
+		GoogleRedirectURL:  googleRedirectURL,
 	}, nil
 }

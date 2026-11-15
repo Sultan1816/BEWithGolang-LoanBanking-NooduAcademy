@@ -17,6 +17,7 @@ import (
 	"noodu-login-service/internal/config"
 	"noodu-login-service/internal/customerprofile"
 	"noodu-login-service/internal/customers"
+	"noodu-login-service/internal/googleoauth"
 	"noodu-login-service/internal/httpapi"
 	"noodu-login-service/internal/imgbb"
 	"noodu-login-service/internal/users"
@@ -46,7 +47,16 @@ func main() {
 
 	tokens := auth.NewTokenManager(cfg.JWTSecret, cfg.JWTIssuer, cfg.JWTAudience, cfg.JWTTTL)
 	profiles := customerprofile.NewService(customers.NewStore(db), imgbb.NewClient(cfg.ImgBBAPIKey))
-	api := httpapi.NewWithCustomerProfiles(users.NewStore(db), db, tokens, cfg.CORSOrigin, profiles)
+
+	var google *googleoauth.Client
+	if cfg.GoogleClientID != "" && cfg.GoogleClientSecret != "" && cfg.GoogleRedirectURL != "" {
+		google = googleoauth.NewClient(cfg.GoogleClientID, cfg.GoogleClientSecret, cfg.GoogleRedirectURL)
+		log.Println("Google OAuth aktif")
+	} else {
+		log.Println("Google OAuth tidak dikonfigurasi (GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET / GOOGLE_REDIRECT_URL kosong)")
+	}
+
+	api := httpapi.NewWithCustomerProfiles(users.NewStore(db), db, tokens, cfg.CORSOrigin, profiles, google)
 	server := &http.Server{
 		Addr:              cfg.HTTPAddress,
 		Handler:           api.Handler(),

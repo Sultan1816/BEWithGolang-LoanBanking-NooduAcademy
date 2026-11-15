@@ -2,9 +2,12 @@ package httpapi
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/mail"
@@ -14,6 +17,7 @@ import (
 
 	"noodu-login-service/internal/auth"
 	"noodu-login-service/internal/customerprofile"
+	"noodu-login-service/internal/googleoauth"
 	"noodu-login-service/internal/users"
 
 	"golang.org/x/crypto/bcrypt"
@@ -25,6 +29,7 @@ type userStore interface {
 	Create(context.Context, string, string, string) (users.User, error)
 	UpdateProfile(context.Context, int64, *string, *string) (users.User, error)
 	Delete(context.Context, int64) error
+	FindOrCreateByGoogleEmail(context.Context, string, string) (users.User, error)
 }
 
 type pinger interface {
@@ -38,15 +43,17 @@ type Server struct {
 	origin           string
 	limiter          *loginLimiter
 	customerProfiles *customerprofile.Service
+	googleOAuth      *googleoauth.Client
 }
 
 func New(store userStore, db pinger, tokens *auth.TokenManager, origin string) *Server {
 	return &Server{store: store, db: db, tokens: tokens, origin: origin, limiter: newLoginLimiter(10, time.Minute)}
 }
 
-func NewWithCustomerProfiles(store userStore, db pinger, tokens *auth.TokenManager, origin string, customerProfiles *customerprofile.Service) *Server {
+func NewWithCustomerProfiles(store userStore, db pinger, tokens *auth.TokenManager, origin string, customerProfiles *customerprofile.Service, googleOAuth *googleoauth.Client) *Server {
 	server := New(store, db, tokens, origin)
 	server.customerProfiles = customerProfiles
+	server.googleOAuth = googleOAuth
 	return server
 }
 
@@ -64,7 +71,19 @@ func (server *Server) Handler() http.Handler {
 		mux.Handle("POST /api/v1/customers/profile", server.requireAuth(http.HandlerFunc(server.createCustomerProfile)))
 		mux.Handle("GET /api/v1/customers/profile", server.requireAuth(http.HandlerFunc(server.getCustomerProfile)))
 		mux.Handle("PATCH /api/v1/customers/profile", server.requireAuth(http.HandlerFunc(server.updateCustomerProfile)))
+		mux.Handle("PATCH /api/v1/customers/profile/images", server.requireAuth(http.HandlerFunc(server.updateCustomerProfileImages)))
+		mux.Handle("PUT /api/v1/customers/profile/images", server.requireAuth(http.HandlerFunc(server.updateCustomerProfileImages)))
 		mux.Handle("DELETE /api/v1/customers/profile", server.requireAuth(http.HandlerFunc(server.deleteCustomerProfile)))
+	}
+	if server.googleOAuth != nil {
+		mux.HandleFunc("GET /auth/google/login", server.googleLogin)
+		mux.HandleFunc("GET /auth/google/signup", server.googleSignup)
+		mux.HandleFunc("GET /auth/google/register", server.googleSignup)
+		mux.HandleFunc("GET /auth/google/callback", server.googleCallback)
+		mux.HandleFunc("GET /api/v1/auth/google/login", server.googleLogin)
+		mux.HandleFunc("GET /api/v1/auth/google/signup", server.googleSignup)
+		mux.HandleFunc("GET /api/v1/auth/google/register", server.googleSignup)
+		mux.HandleFunc("GET /api/v1/auth/google/callback", server.googleCallback)
 	}
 	return server.securityHeaders(server.cors(mux))
 }
@@ -99,7 +118,7 @@ func (server *Server) login(w http.ResponseWriter, request *http.Request) {
 	}
 
 	user, err := server.store.ByEmail(request.Context(), input.Email)
-	if err != nil || !user.IsActive || bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(input.Password)) != nil {
+	if err != nil || !user.IsActive || user.PasswordHash == "" || bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(input.Password)) != nil {
 		writeError(w, http.StatusUnauthorized, "invalid_credentials", "Email atau password salah")
 		return
 	}
@@ -264,6 +283,193 @@ func (server *Server) deleteAccount(w http.ResponseWriter, request *http.Request
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (server *Server) googleLogin(w http.ResponseWriter, request *http.Request) {
+	server.startGoogleOAuth(w, request, "login")
+}
+
+func (server *Server) googleSignup(w http.ResponseWriter, request *http.Request) {
+	server.startGoogleOAuth(w, request, "signup")
+}
+
+func (server *Server) startGoogleOAuth(w http.ResponseWriter, request *http.Request, mode string) {
+	// Buat state acak untuk mencegah serangan CSRF.
+	stateBytes := make([]byte, 16)
+	if _, err := rand.Read(stateBytes); err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "Tidak dapat memulai proses autentikasi Google")
+		return
+	}
+	state := hex.EncodeToString(stateBytes)
+
+	// Simpan state di cookie supaya bisa diverifikasi saat callback.
+	http.SetCookie(w, &http.Cookie{
+		Name:     "oauth_state",
+		Value:    state,
+		Path:     "/",
+		MaxAge:   300, // 5 menit
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+	})
+
+	// Simpan mode (login / signup) di cookie.
+	http.SetCookie(w, &http.Cookie{
+		Name:     "oauth_mode",
+		Value:    mode,
+		Path:     "/",
+		MaxAge:   300, // 5 menit
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+	})
+
+	// Redirect browser ke halaman persetujuan Google.
+	authURL := server.googleOAuth.AuthURL(state)
+	http.Redirect(w, request, authURL, http.StatusTemporaryRedirect)
+}
+
+func (server *Server) googleCallback(w http.ResponseWriter, request *http.Request) {
+	// Verifikasi state untuk mencegah CSRF.
+	stateCookie, err := request.Cookie("oauth_state")
+	if err != nil || stateCookie.Value == "" {
+		writeError(w, http.StatusBadRequest, "invalid_state", "Session autentikasi Google tidak valid atau kedaluwarsa. Silakan coba lagi.")
+		return
+	}
+	queryState := request.URL.Query().Get("state")
+	if queryState == "" || queryState != stateCookie.Value {
+		writeError(w, http.StatusBadRequest, "invalid_state", "State tidak cocok. Silakan coba login/daftar ulang.")
+		return
+	}
+
+	// Baca mode (default ke "login" jika tidak ada)
+	mode := "login"
+	if modeCookie, err := request.Cookie("oauth_mode"); err == nil && modeCookie.Value != "" {
+		mode = modeCookie.Value
+	}
+
+	// Hapus cookie state dan mode setelah digunakan.
+	http.SetCookie(w, &http.Cookie{
+		Name:     "oauth_state",
+		Value:    "",
+		Path:     "/",
+		MaxAge:   -1,
+		HttpOnly: true,
+	})
+	http.SetCookie(w, &http.Cookie{
+		Name:     "oauth_mode",
+		Value:    "",
+		Path:     "/",
+		MaxAge:   -1,
+		HttpOnly: true,
+	})
+
+	// Cek apakah Google mengembalikan error.
+	if errorCode := request.URL.Query().Get("error"); errorCode != "" {
+		writeError(w, http.StatusBadRequest, "google_auth_failed", "Autentikasi Google ditolak atau dibatalkan")
+		return
+	}
+
+	// Ambil authorization code dari query string.
+	code := request.URL.Query().Get("code")
+	if code == "" {
+		writeError(w, http.StatusBadRequest, "missing_code", "Authorization code dari Google tidak ditemukan")
+		return
+	}
+
+	// Tukar code dengan data profil Google user.
+	googleUser, err := server.googleOAuth.Exchange(request.Context(), code)
+	if err != nil {
+		log.Printf("Google OAuth exchange error: %v", err)
+		writeError(w, http.StatusBadGateway, "google_exchange_failed", "Gagal memverifikasi akun Google. Silakan coba lagi.")
+		return
+	}
+
+	// ALUR SIGN UP: pastikan email BELUM terdaftar
+	if mode == "signup" {
+		existingUser, err := server.store.ByEmail(request.Context(), googleUser.Email)
+		if err == nil && existingUser.ID > 0 {
+			// Email sudah pernah didaftarkan
+			writeError(w, http.StatusConflict, "account_exists", "Akun dengan email ini sudah terdaftar. Silakan masuk menggunakan menu Login Google.")
+			return
+		}
+		if err != nil && !errors.Is(err, users.ErrNotFound) {
+			log.Printf("Google OAuth signup check existing email error: %v", err)
+			writeError(w, http.StatusInternalServerError, "internal_error", "Gagal memeriksa status akun")
+			return
+		}
+
+		// Buat user baru di database
+		username := sanitizeUsername(strings.Split(googleUser.Email, "@")[0])
+		newUser, err := server.store.FindOrCreateByGoogleEmail(request.Context(), googleUser.Email, username)
+		if err != nil {
+			if isUniqueViolation(err) {
+				randBytes := make([]byte, 3)
+				_, _ = rand.Read(randBytes)
+				username = username + "_" + hex.EncodeToString(randBytes)
+				newUser, err = server.store.FindOrCreateByGoogleEmail(request.Context(), googleUser.Email, username)
+			}
+			if err != nil {
+				log.Printf("Google OAuth signup create user error: %v", err)
+				writeError(w, http.StatusInternalServerError, "internal_error", "Akun tidak dapat dibuat")
+				return
+			}
+		}
+
+		// Terbitkan token JWT
+		accessToken, expiresAt, err := server.tokens.Issue(newUser.ID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "token_error", "Token tidak dapat dibuat")
+			return
+		}
+
+		writeJSON(w, http.StatusCreated, map[string]any{"data": map[string]any{
+			"access_token": accessToken,
+			"token_type":   "Bearer",
+			"expires_at":   expiresAt,
+			"user":         publicUser(newUser),
+			"auth_method":  "google_signup",
+		}})
+		return
+	}
+
+	// ALUR LOGIN:
+	// Cari atau buat user di database berdasarkan email Google.
+	username := sanitizeUsername(strings.Split(googleUser.Email, "@")[0])
+	user, err := server.store.FindOrCreateByGoogleEmail(request.Context(), googleUser.Email, username)
+	if err != nil {
+		if isUniqueViolation(err) {
+			// Cek apakah email yang bentrok (misal akun baru saja dibuat)
+			if existingUser, byEmailErr := server.store.ByEmail(request.Context(), googleUser.Email); byEmailErr == nil {
+				user = existingUser
+				err = nil
+			} else {
+				// Username bentrok, coba dengan tambahan angka acak.
+				randBytes := make([]byte, 3)
+				_, _ = rand.Read(randBytes)
+				username = username + "_" + hex.EncodeToString(randBytes)
+				user, err = server.store.FindOrCreateByGoogleEmail(request.Context(), googleUser.Email, username)
+			}
+		}
+		if err != nil {
+			log.Printf("Google OAuth find/create user error: %v", err)
+			writeError(w, http.StatusInternalServerError, "internal_error", "Akun tidak dapat dibuat atau ditemukan")
+			return
+		}
+	}
+
+	// Terbitkan token JWT untuk user.
+	accessToken, expiresAt, err := server.tokens.Issue(user.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "token_error", "Token tidak dapat dibuat")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{"data": map[string]any{
+		"access_token": accessToken,
+		"token_type":   "Bearer",
+		"expires_at":   expiresAt,
+		"user":         publicUser(user),
+		"auth_method":  "google_login",
+	}})
+}
+
 func (server *Server) requireAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		parts := strings.Fields(request.Header.Get("Authorization"))
@@ -378,4 +584,21 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(value)
+}
+
+func sanitizeUsername(raw string) string {
+	var builder strings.Builder
+	for _, ch := range raw {
+		if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-' || ch == '.' {
+			builder.WriteRune(ch)
+		}
+	}
+	result := builder.String()
+	if len(result) < 3 {
+		result = result + "user"
+	}
+	if len(result) > 40 {
+		result = result[:40]
+	}
+	return result
 }

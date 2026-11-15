@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"noodu-login-service/internal/auth"
+	"noodu-login-service/internal/googleoauth"
 	"noodu-login-service/internal/users"
 
 	"golang.org/x/crypto/bcrypt"
@@ -46,6 +47,11 @@ func (store *testStore) UpdateProfile(_ context.Context, _ int64, username, emai
 func (store *testStore) Delete(context.Context, int64) error {
 	store.deleted = true
 	return nil
+}
+
+func (store *testStore) FindOrCreateByGoogleEmail(_ context.Context, email, username string) (users.User, error) {
+	store.user = users.User{ID: 10, Username: username, Email: email, IsActive: true}
+	return store.user, nil
 }
 
 type testPinger struct{}
@@ -216,5 +222,52 @@ func TestEmailMustFitUsersTableColumn(t *testing.T) {
 	}
 	if validEmail(strings.Repeat("a", 90) + "@example.com") {
 		t.Fatal("expected email longer than 100 bytes to be rejected")
+	}
+}
+
+func TestGoogleOAuthEndpointsRedirect(t *testing.T) {
+	oauthClient := googleoauth.NewClient("test-client-id", "test-secret", "http://127.0.0.1:8080/auth/google/callback")
+	server := NewWithCustomerProfiles(&testStore{}, testPinger{}, auth.NewTokenManager([]byte("0123456789abcdef0123456789abcdef"), "issuer", "audience", time.Minute), "", nil, oauthClient)
+
+	// Test GET /auth/google/login
+	loginReq := httptest.NewRequest(http.MethodGet, "/auth/google/login", nil)
+	loginResp := httptest.NewRecorder()
+	server.Handler().ServeHTTP(loginResp, loginReq)
+	if loginResp.Code != http.StatusTemporaryRedirect {
+		t.Fatalf("login redirect status = %d, want %d", loginResp.Code, http.StatusTemporaryRedirect)
+	}
+	cookies := loginResp.Result().Cookies()
+	var modeLoginFound, stateLoginFound bool
+	for _, c := range cookies {
+		if c.Name == "oauth_mode" && c.Value == "login" {
+			modeLoginFound = true
+		}
+		if c.Name == "oauth_state" && c.Value != "" {
+			stateLoginFound = true
+		}
+	}
+	if !modeLoginFound || !stateLoginFound {
+		t.Fatalf("expected oauth_mode=login and oauth_state cookie, got: %v", cookies)
+	}
+
+	// Test GET /auth/google/signup
+	signupReq := httptest.NewRequest(http.MethodGet, "/auth/google/signup", nil)
+	signupResp := httptest.NewRecorder()
+	server.Handler().ServeHTTP(signupResp, signupReq)
+	if signupResp.Code != http.StatusTemporaryRedirect {
+		t.Fatalf("signup redirect status = %d, want %d", signupResp.Code, http.StatusTemporaryRedirect)
+	}
+	signupCookies := signupResp.Result().Cookies()
+	var modeSignupFound, stateSignupFound bool
+	for _, c := range signupCookies {
+		if c.Name == "oauth_mode" && c.Value == "signup" {
+			modeSignupFound = true
+		}
+		if c.Name == "oauth_state" && c.Value != "" {
+			stateSignupFound = true
+		}
+	}
+	if !modeSignupFound || !stateSignupFound {
+		t.Fatalf("expected oauth_mode=signup and oauth_state cookie, got: %v", signupCookies)
 	}
 }

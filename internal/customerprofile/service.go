@@ -53,6 +53,12 @@ type UpdateInput struct {
 	AccountHolderName *string  `json:"account_holder_name"`
 }
 
+type UpdateImagesInput struct {
+	KTP     *ImageUpload
+	Selfie  *ImageUpload
+	Payslip *ImageUpload
+}
+
 type Service struct {
 	repository Repository
 	uploader   ImageUploader
@@ -193,6 +199,68 @@ func (service *Service) Update(ctx context.Context, userID int64, input UpdateIn
 	updated, err := service.repository.UpdateProfileByUserID(ctx, profile)
 	if err != nil {
 		return customers.Profile{}, fmt.Errorf("update customer profile: %w", err)
+	}
+	return updated, nil
+}
+
+func (service *Service) UpdateImages(ctx context.Context, userID int64, username string, images UpdateImagesInput) (customers.Profile, error) {
+	if userID <= 0 {
+		return customers.Profile{}, ErrInvalidInput
+	}
+	if images.KTP == nil && images.Selfie == nil && images.Payslip == nil {
+		return customers.Profile{}, ErrInvalidInput
+	}
+	if service.uploader == nil {
+		return customers.Profile{}, errors.New("customer profile image uploader is not configured")
+	}
+
+	profile, err := service.repository.ProfileByUserID(ctx, userID)
+	if err != nil {
+		return customers.Profile{}, fmt.Errorf("get customer profile for image update: %w", err)
+	}
+
+	if images.KTP != nil {
+		if len(images.KTP.Data) == 0 || !validImageContentType(images.KTP.ContentType) {
+			return customers.Profile{}, ErrInvalidImage
+		}
+		images.KTP.Filename = username + "_ktp"
+		uploaded, err := service.uploader.Upload(ctx, *images.KTP)
+		if err != nil {
+			return customers.Profile{}, fmt.Errorf("%w: %w", ErrImageUploadFailed, err)
+		}
+		profile.KTPImageID = stringPointer(uploaded.ID)
+		profile.KTPImageURL = stringPointer(uploaded.URL)
+	}
+
+	if images.Selfie != nil {
+		if len(images.Selfie.Data) == 0 || !validImageContentType(images.Selfie.ContentType) {
+			return customers.Profile{}, ErrInvalidImage
+		}
+		images.Selfie.Filename = username + "_selfie"
+		uploaded, err := service.uploader.Upload(ctx, *images.Selfie)
+		if err != nil {
+			return customers.Profile{}, fmt.Errorf("%w: %w", ErrImageUploadFailed, err)
+		}
+		profile.SelfieImageID = stringPointer(uploaded.ID)
+		profile.SelfieImageURL = stringPointer(uploaded.URL)
+	}
+
+	if images.Payslip != nil {
+		if len(images.Payslip.Data) == 0 || !validImageContentType(images.Payslip.ContentType) {
+			return customers.Profile{}, ErrInvalidImage
+		}
+		images.Payslip.Filename = username + "_payslip"
+		uploaded, err := service.uploader.Upload(ctx, *images.Payslip)
+		if err != nil {
+			return customers.Profile{}, fmt.Errorf("%w: %w", ErrImageUploadFailed, err)
+		}
+		profile.PayslipImageID = stringPointer(uploaded.ID)
+		profile.PayslipImageURL = stringPointer(uploaded.URL)
+	}
+
+	updated, err := service.repository.UpdateProfileByUserID(ctx, profile)
+	if err != nil {
+		return customers.Profile{}, fmt.Errorf("update customer profile images: %w", err)
 	}
 	return updated, nil
 }

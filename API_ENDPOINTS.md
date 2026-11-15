@@ -27,7 +27,11 @@ Dokumentasi endpoint untuk Noodu Login Service.
 | `POST` | `/api/v1/customers/profile` | Bearer | Membuat profil customer dan mengunggah dokumen |
 | `GET` | `/api/v1/customers/profile` | Bearer | Membaca profil customer |
 | `PATCH` | `/api/v1/customers/profile` | Bearer | Mengubah field profil milik user yang sedang login |
+| `PATCH` | `/api/v1/customers/profile/images` | Bearer | Mengubah dokumen gambar profil customer (KTP, selfie, slip gaji) |
 | `DELETE` | `/api/v1/customers/profile` | Bearer | Menghapus profil milik user yang sedang login |
+| `GET` | `/auth/google/login` | Tidak | Mengarahkan browser ke halaman login Google |
+| `GET` | `/auth/google/signup` | Tidak | Mengarahkan browser ke halaman pendaftaran (Sign Up) Google |
+| `GET` | `/auth/google/callback` | Tidak | Menerima hasil verifikasi dari Google dan menerbitkan token |
 
 `OPTIONS` juga ditangani sebagai CORS preflight dan memberikan response `204 No Content`. Endpoint profil customer didaftarkan oleh service utama.
 
@@ -361,6 +365,42 @@ Mengubah satu atau lebih field profil milik akun yang sedang login. Field yang t
 
 Kemungkinan error: `400 Bad Request` (`invalid_request` atau `invalid_profile`), `401 Unauthorized`, `404 Not Found` (`profile_not_found`), `409 Conflict` (`profile_conflict` jika NIK sudah dipakai), atau `500 Internal Server Error`.
 
+### `PATCH /api/v1/customers/profile/images` *(alias: `PUT /api/v1/customers/profile/images` atau `PATCH /api/v1/customers/profile` dengan multipart)*
+
+Mengubah satu atau lebih gambar dokumen milik customer dalam **satu endpoint tunggal**.
+Hanya gambar yang dikirimkan yang akan di-upload ke ImgBB dan diperbarui; gambar yang tidak dikirimkan akan tetap menggunakan gambar yang lama (tidak terhapus/tertimpa).
+
+**Request Multipart Form Data (`multipart/form-data`):**
+Sertakan header `Authorization: Bearer <access_token>`. Minimal salah satu file berikut harus dikirim:
+
+- `ktp_image` (opsional): file gambar KTP (JPEG / PNG, maks 8 MiB)
+- `selfie_image` (opsional): file foto selfie (JPEG / PNG, maks 8 MiB)
+- `payslip_image` (opsional): file foto slip gaji (JPEG / PNG, maks 8 MiB)
+
+**Response `200 OK`:** mengembalikan objek `data` profil customer yang sudah diperbarui dengan URL gambar baru dari ImgBB:
+
+```json
+{
+  "data": {
+    "id": 1,
+    "user_id": 7,
+    "nik": "1234567890123456",
+    "ktp_image_url": "https://i.ibb.co/old_ktp/image.jpg",
+    "selfie_image_url": "https://i.ibb.co/new_selfie/image.jpg",
+    "payslip_image_url": "https://i.ibb.co/old_payslip/image.jpg"
+  }
+}
+```
+
+Kemungkinan error:
+- `400 Bad Request`:
+  - `invalid_request`: request bukan multipart atau tidak ada gambar yang disertakan.
+  - `invalid_image`: format gambar bukan JPEG/PNG atau ukuran melebihi 8 MiB.
+- `401 Unauthorized`: token tidak valid atau tidak disertakan.
+- `404 Not Found`: profil customer belum dibuat (`profile_not_found`).
+- `502 Bad Gateway`: layanan ImgBB gagal menerima upload (`image_upload_failed`).
+- `500 Internal Server Error`: server database gagal menyimpan.
+
 ### `DELETE /api/v1/customers/profile`
 
 Menghapus hanya profil customer milik user yang sedang login; akun user tidak dihapus. Gambar yang sudah diunggah ke ImgBB tidak otomatis dihapus.
@@ -370,3 +410,67 @@ Menghapus hanya profil customer milik user yang sedang login; akun user tidak di
 **Response `204 No Content`:** tidak ada response body.
 
 Jika profil belum dibuat, response `404 Not Found` dengan error `profile_not_found`.
+
+
+## Google OAuth
+
+### `GET /auth/google/login` *(alias: `/api/v1/auth/google/login`)*
+
+Mengarahkan browser ke halaman login Google. Endpoint ini harus dibuka di browser, bukan via Postman/Thunder Client.
+Jika akun belum ada, sistem akan otomatis membuatnya saat login. Jika sudah ada, sistem langsung mengaitkannya.
+
+**Request:** tidak ada body atau header khusus. Cukup buka URL ini di browser.
+
+**Response:** redirect `307 Temporary Redirect` ke `accounts.google.com`. Cookie `oauth_state` dan `oauth_mode=login` di-set untuk keamanan.
+
+### `GET /auth/google/signup` *(alias: `/api/v1/auth/google/signup`, `/auth/google/register`)*
+
+Mengarahkan browser ke halaman pendaftaran akun baru menggunakan Google.
+Khusus untuk alur pendaftaran (Sign Up): jika email yang dipilih **sudah terdaftar**, sistem akan menolak dengan error `409 Conflict` agar user mengetahui bahwa akunnya sudah ada dan disarankan login. Jika belum terdaftar, akun baru akan dibuat dengan response `201 Created`.
+
+**Request:** tidak ada body atau header khusus. Buka URL ini di browser.
+
+**Response:** redirect `307 Temporary Redirect` ke `accounts.google.com`. Cookie `oauth_state` dan `oauth_mode=signup` di-set untuk keamanan.
+
+### `GET /auth/google/callback` *(alias: `/api/v1/auth/google/callback`)*
+
+Menerima hasil verifikasi dari Google (tidak dipanggil manual; Google yang mengarahkan browser ke sini setelah user menyelesaikan autentikasi).
+
+1. Memverifikasi parameter `state` untuk mencegah serangan CSRF.
+2. Membaca `oauth_mode` (`login` atau `signup`).
+3. Menukar `code` dari Google dengan data profil user (email, nama).
+4. Pemrosesan database:
+   - **Mode `signup`:** Jika email sudah terdaftar, kembalikan `409 Conflict` (`account_exists`). Jika belum, buat akun baru di tabel `users`.
+   - **Mode `login`:** Jika email belum terdaftar, buat akun baru. Jika sudah, gunakan akun yang ada.
+5. Menerbitkan JWT token.
+
+**Response `200 OK` (Login) atau `201 Created` (Sign Up):**
+
+```json
+{
+  "data": {
+    "access_token": "eyJhbGciOi...",
+    "token_type": "Bearer",
+    "expires_at": "2026-11-15T21:00:00Z",
+    "user": {
+      "id": 1,
+      "username": "sultan",
+      "email": "sultan@gmail.com"
+    },
+    "auth_method": "google_signup"
+  }
+}
+```
+
+Kemungkinan error:
+- `400 Bad Request` (`invalid_state`, `missing_code`, `google_auth_failed`): session tidak valid atau login dibatalkan.
+- `409 Conflict` (`account_exists`): khusus pada alur signup, email Google sudah terdaftar di database.
+- `502 Bad Gateway` (`google_exchange_failed`): gagal berkomunikasi dengan server Google.
+- `500 Internal Server Error` (`internal_error`, `token_error`): gagal menyimpan user atau membuat token.
+
+### Catatan penting tentang email unik
+
+Sistem menjamin satu email hanya dimiliki satu akun:
+
+- Jika user sudah register dengan `sultan@gmail.com` lewat endpoint register biasa, lalu login dengan akun Google yang emailnya juga `sultan@gmail.com`, sistem akan **mengenali** akun yang sudah ada dan langsung login (bukan membuat akun baru).
+- Sebaliknya, jika user pertama kali login lewat Google, lalu mencoba register dengan email yang sama, endpoint register akan menolak karena email sudah dipakai (`409 Conflict`).

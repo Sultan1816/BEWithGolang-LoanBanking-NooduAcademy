@@ -1,0 +1,18 @@
+$kind: http-request
+description: ""
+url: http://127.0.0.1:8080/api/v1/customers/profile/images
+method: PATCH
+body:
+  type: formdata
+  content:
+    - type: file
+      key: ktp_image
+      src:
+        - /C:/Users/Sultan Syarief Usman/Downloads/contoh ktp 2.jpg
+      description: ""
+      disabled: false
+auth:
+  type: bearer
+  credentials:
+    token: "{{json_web_token_0o7p}}"
+order: 4085
