@@ -29,6 +29,10 @@ Dokumentasi endpoint untuk Noodu Login Service.
 | `PATCH` | `/api/v1/customers/profile` | Bearer | Mengubah field profil milik user yang sedang login |
 | `PATCH` | `/api/v1/customers/profile/images` | Bearer | Mengubah dokumen gambar profil customer (KTP, selfie, slip gaji) |
 | `DELETE` | `/api/v1/customers/profile` | Bearer | Menghapus profil milik user yang sedang login |
+| `POST` | `/api/v1/customers/emergency-contacts` | Bearer | Menambah kontak darurat untuk customer yang sudah mengisi profil |
+| `GET` | `/api/v1/customers/emergency-contacts` | Bearer | Membaca daftar kontak darurat milik customer |
+| `POST` | `/api/v1/audit-logs` | Opsional | Mencatat aktivitas audit log ke tabel api_audit_logs |
+| `GET` | `/api/v1/audit-logs` | Bearer | Melihat/mengawasi daftar catatan audit logs |
 | `GET` | `/auth/google/login` | Tidak | Mengarahkan browser ke halaman login Google |
 | `GET` | `/auth/google/signup` | Tidak | Mengarahkan browser ke halaman pendaftaran (Sign Up) Google |
 | `GET` | `/auth/google/callback` | Tidak | Menerima hasil verifikasi dari Google dan menerbitkan token |
@@ -410,6 +414,137 @@ Menghapus hanya profil customer milik user yang sedang login; akun user tidak di
 **Response `204 No Content`:** tidak ada response body.
 
 Jika profil belum dibuat, response `404 Not Found` dengan error `profile_not_found`.
+
+### `POST /api/v1/customers/emergency-contacts` *(alias: `/api/v1/customers/emergency-contact`)*
+
+Menambahkan kontak darurat untuk customer yang sedang login. **Syarat:** user harus sudah mengisi profil customer terlebih dahulu, karena `customer_id` diambil dari data profil customer (`customers.id`).
+
+**Header:**
+- `Authorization: Bearer <access_token>`
+- `Content-Type: application/json`
+
+**Request JSON:**
+
+```json
+{
+  "contact_name": "Budi Santoso",
+  "contact_phone": "081234567890",
+  "relationship": "Orang Tua"
+}
+```
+
+**Response `201 Created`:**
+
+```json
+{
+  "data": {
+    "id": 1,
+    "customer_id": 14,
+    "contact_name": "Budi Santoso",
+    "contact_phone": "081234567890",
+    "relationship": "Orang Tua"
+  }
+}
+```
+
+Kemungkinan error:
+- `400 Bad Request` (`invalid_request`): format JSON tidak valid atau field `contact_name`, `contact_phone`, atau `relationship` kosong.
+- `401 Unauthorized` (`unauthorized` / `invalid_token`): token tidak disertakan atau kedaluwarsa.
+- `404 Not Found` (`profile_not_found`): profil customer belum dibuat.
+- `500 Internal Server Error` (`internal_error`): kesalahan internal database.
+
+### `GET /api/v1/customers/emergency-contacts` *(alias: `/api/v1/customers/emergency-contact`)*
+
+Membaca daftar kontak darurat milik customer yang sedang login.
+
+**Header:**
+- `Authorization: Bearer <access_token>`
+
+**Response `200 OK`:**
+
+```json
+{
+  "data": [
+    {
+      "id": 1,
+      "customer_id": 14,
+      "contact_name": "Budi Santoso",
+      "contact_phone": "081234567890",
+      "relationship": "Orang Tua"
+    }
+  ]
+}
+```
+
+## Audit Logs (Pencatatan & Pengawasan Aktivitas)
+
+Sistem secara otomatis mencatat setiap aktivitas user saat memanggil endpoint API (misal register, login, create/update/delete profile, emergency contact, pencairan pinjaman, dll) ke tabel `api_audit_logs`. Selain itu, tersedia juga endpoint khusus untuk mencatat aktivitas secara manual dan melihat riwayat audit logs.
+
+### `POST /api/v1/audit-logs` *(alias: `/api/v1/audit-log`)*
+
+Mencatat aktivitas audit secara eksplisit ke tabel `api_audit_logs`.
+Jika request menyertakan header `Authorization: Bearer <token>`, kolom `user_id` otomatis diambil dari akun user yang login.
+
+**Header:**
+- `Content-Type: application/json`
+- `Authorization: Bearer <access_token>` *(opsional)*
+
+**Request JSON:**
+
+```json
+{
+  "endpoint": "/api/v1/loans/disburse",
+  "http_method": "POST",
+  "status_code": 200
+}
+```
+
+**Response `201 Created`:**
+
+```json
+{
+  "data": {
+    "id": 1,
+    "user_id": 7,
+    "endpoint": "/api/v1/loans/disburse",
+    "http_method": "POST",
+    "status_code": 200
+  }
+}
+```
+
+### `GET /api/v1/audit-logs` *(alias: `/api/v1/audit-log`)*
+
+Mengawasi dan melihat catatan audit logs.
+- Secara default menampilkan audit logs milik user yang sedang login.
+- Tambahkan query parameter `?all=true` untuk melihat semua catatan audit log dari seluruh sistem.
+- Parameter `?limit=50` (maksimal 100) untuk membatasi jumlah data yang ditampilkan.
+
+**Header:**
+- `Authorization: Bearer <access_token>`
+
+**Response `200 OK`:**
+
+```json
+{
+  "data": [
+    {
+      "id": 2,
+      "user_id": 7,
+      "endpoint": "/api/v1/customers/profile",
+      "http_method": "PATCH",
+      "status_code": 200
+    },
+    {
+      "id": 1,
+      "user_id": 7,
+      "endpoint": "/api/v1/auth/login",
+      "http_method": "POST",
+      "status_code": 200
+    }
+  ]
+}
+```
 
 
 ## Google OAuth

@@ -3,6 +3,7 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"image"
 	"image/color"
@@ -65,6 +66,28 @@ func (repository *customerProfileRepository) UpdateProfileByUserID(_ context.Con
 func (repository *customerProfileRepository) DeleteProfile(context.Context, int64) error {
 	repository.deleted = true
 	return nil
+}
+
+func (repository *customerProfileRepository) CreateEmergencyContact(_ context.Context, customerID int64, name, phone, relationship string) (customers.EmergencyContact, error) {
+	return customers.EmergencyContact{
+		ID:           1,
+		CustomerID:   customerID,
+		ContactName:  name,
+		ContactPhone: phone,
+		Relationship: relationship,
+	}, nil
+}
+
+func (repository *customerProfileRepository) EmergencyContactsByCustomerID(_ context.Context, customerID int64) ([]customers.EmergencyContact, error) {
+	return []customers.EmergencyContact{
+		{
+			ID:           1,
+			CustomerID:   customerID,
+			ContactName:  "Budi",
+			ContactPhone: "08123456789",
+			Relationship: "Orang Tua",
+		},
+	}, nil
 }
 
 func TestCreateCustomerProfileUsesAuthenticatedUserID(t *testing.T) {
@@ -262,5 +285,62 @@ func TestUpdateCustomerProfileImages(t *testing.T) {
 	// KTP lama harus tetap ada tidak tertimpa
 	if repository.profile.KTPImageID == nil || *repository.profile.KTPImageID != "old_ktp" {
 		t.Fatalf("ktp_image_id was overwritten: %v", repository.profile.KTPImageID)
+	}
+}
+
+func TestCreateAndGetEmergencyContacts(t *testing.T) {
+	userStore := &testStore{user: users.User{ID: 7, Username: "alice", Email: "alice@example.com", IsActive: true}}
+	repository := &customerProfileRepository{profile: customers.Profile{
+		ID:     14,
+		UserID: 7,
+		NIK:    "1234567890123456",
+	}}
+	uploader := &customerProfileUploader{}
+	tokens := auth.NewTokenManager([]byte("0123456789abcdef0123456789abcdef"), "issuer", "audience", time.Minute)
+	server := NewWithCustomerProfiles(userStore, testPinger{}, tokens, "", customerprofile.NewService(repository, uploader), nil)
+	token, _, err := tokens.Issue(userStore.user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Test POST /api/v1/customers/emergency-contacts
+	bodyJSON := `{"contact_name":"Budi Santoso","contact_phone":"08123456789","relationship":"Orang Tua"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/customers/emergency-contacts", strings.NewReader(bodyJSON))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp := httptest.NewRecorder()
+	server.Handler().ServeHTTP(resp, req)
+
+	if resp.Code != http.StatusCreated {
+		t.Fatalf("status = %d, want %d; body: %s", resp.Code, http.StatusCreated, resp.Body.String())
+	}
+
+	var createdResp struct {
+		Data struct {
+			ID           int64  `json:"id"`
+			CustomerID   int64  `json:"customer_id"`
+			ContactName  string `json:"contact_name"`
+			ContactPhone string `json:"contact_phone"`
+			Relationship string `json:"relationship"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&createdResp); err != nil {
+		t.Fatalf("failed to decode response: %v", err)
+	}
+	if createdResp.Data.ContactName != "Budi Santoso" {
+		t.Fatalf("got contact_name %s, want Budi Santoso", createdResp.Data.ContactName)
+	}
+	if createdResp.Data.CustomerID != 14 {
+		t.Fatalf("got customer_id %d, want 14", createdResp.Data.CustomerID)
+	}
+
+	// 2. Test GET /api/v1/customers/emergency-contacts
+	getReq := httptest.NewRequest(http.MethodGet, "/api/v1/customers/emergency-contacts", nil)
+	getReq.Header.Set("Authorization", "Bearer "+token)
+	getResp := httptest.NewRecorder()
+	server.Handler().ServeHTTP(getResp, getReq)
+
+	if getResp.Code != http.StatusOK {
+		t.Fatalf("GET status = %d, want %d; body: %s", getResp.Code, http.StatusOK, getResp.Body.String())
 	}
 }

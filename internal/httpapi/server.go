@@ -44,6 +44,7 @@ type Server struct {
 	limiter          *loginLimiter
 	customerProfiles *customerprofile.Service
 	googleOAuth      *googleoauth.Client
+	auditLogs        auditStore
 }
 
 func New(store userStore, db pinger, tokens *auth.TokenManager, origin string) *Server {
@@ -74,6 +75,10 @@ func (server *Server) Handler() http.Handler {
 		mux.Handle("PATCH /api/v1/customers/profile/images", server.requireAuth(http.HandlerFunc(server.updateCustomerProfileImages)))
 		mux.Handle("PUT /api/v1/customers/profile/images", server.requireAuth(http.HandlerFunc(server.updateCustomerProfileImages)))
 		mux.Handle("DELETE /api/v1/customers/profile", server.requireAuth(http.HandlerFunc(server.deleteCustomerProfile)))
+		mux.Handle("POST /api/v1/customers/emergency-contacts", server.requireAuth(http.HandlerFunc(server.createEmergencyContact)))
+		mux.Handle("POST /api/v1/customers/emergency-contact", server.requireAuth(http.HandlerFunc(server.createEmergencyContact)))
+		mux.Handle("GET /api/v1/customers/emergency-contacts", server.requireAuth(http.HandlerFunc(server.getEmergencyContacts)))
+		mux.Handle("GET /api/v1/customers/emergency-contact", server.requireAuth(http.HandlerFunc(server.getEmergencyContacts)))
 	}
 	if server.googleOAuth != nil {
 		mux.HandleFunc("GET /auth/google/login", server.googleLogin)
@@ -85,7 +90,11 @@ func (server *Server) Handler() http.Handler {
 		mux.HandleFunc("GET /api/v1/auth/google/register", server.googleSignup)
 		mux.HandleFunc("GET /api/v1/auth/google/callback", server.googleCallback)
 	}
-	return server.securityHeaders(server.cors(mux))
+	mux.Handle("POST /api/v1/audit-logs", http.HandlerFunc(server.recordAuditLog))
+	mux.Handle("POST /api/v1/audit-log", http.HandlerFunc(server.recordAuditLog))
+	mux.Handle("GET /api/v1/audit-logs", server.requireAuth(http.HandlerFunc(server.getAuditLogs)))
+	mux.Handle("GET /api/v1/audit-log", server.requireAuth(http.HandlerFunc(server.getAuditLogs)))
+	return server.securityHeaders(server.cors(server.auditMiddleware(mux)))
 }
 
 func (server *Server) health(w http.ResponseWriter, _ *http.Request) {

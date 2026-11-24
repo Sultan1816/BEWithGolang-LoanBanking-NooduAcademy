@@ -13,6 +13,7 @@ import (
 
 	_ "github.com/lib/pq"
 
+	"noodu-login-service/internal/audit"
 	"noodu-login-service/internal/auth"
 	"noodu-login-service/internal/config"
 	"noodu-login-service/internal/customerprofile"
@@ -57,6 +58,7 @@ func main() {
 	}
 
 	api := httpapi.NewWithCustomerProfiles(users.NewStore(db), db, tokens, cfg.CORSOrigin, profiles, google)
+	api.SetAuditStore(audit.NewStore(db))
 	server := &http.Server{
 		Addr:              cfg.HTTPAddress,
 		Handler:           api.Handler(),

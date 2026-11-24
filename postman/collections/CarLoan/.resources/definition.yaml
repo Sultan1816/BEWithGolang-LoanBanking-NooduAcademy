@@ -18,3 +18,6 @@ variables:
   - key: json_web_token_0o7p
     secret: true
     disabled: false
+  - key: json_web_token_126s
+    secret: true
+    disabled: false

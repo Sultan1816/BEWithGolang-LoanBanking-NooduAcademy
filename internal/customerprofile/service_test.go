@@ -62,6 +62,34 @@ func (repository *testRepository) DeleteProfile(context.Context, int64) error {
 	return repository.err
 }
 
+func (repository *testRepository) CreateEmergencyContact(_ context.Context, customerID int64, name, phone, relationship string) (customers.EmergencyContact, error) {
+	if repository.err != nil {
+		return customers.EmergencyContact{}, repository.err
+	}
+	return customers.EmergencyContact{
+		ID:           1,
+		CustomerID:   customerID,
+		ContactName:  name,
+		ContactPhone: phone,
+		Relationship: relationship,
+	}, nil
+}
+
+func (repository *testRepository) EmergencyContactsByCustomerID(_ context.Context, customerID int64) ([]customers.EmergencyContact, error) {
+	if repository.err != nil {
+		return nil, repository.err
+	}
+	return []customers.EmergencyContact{
+		{
+			ID:           1,
+			CustomerID:   customerID,
+			ContactName:  "Budi",
+			ContactPhone: "08123456789",
+			Relationship: "Orang Tua",
+		},
+	}, nil
+}
+
 func testDocuments() Documents {
 	image := func(name string) ImageUpload {
 		return ImageUpload{Filename: name, ContentType: "image/jpeg", Data: []byte("valid image")}
@@ -217,5 +245,25 @@ func TestCreateValidatesAllImagesBeforeUploading(t *testing.T) {
 	}
 	if repository.created {
 		t.Fatal("invalid document set must not be persisted")
+	}
+}
+
+func TestCreateEmergencyContact(t *testing.T) {
+	repository := &testRepository{profile: customers.Profile{ID: 15, UserID: 7}}
+	service := NewService(repository, &testUploader{})
+
+	contact, err := service.CreateEmergencyContact(context.Background(), 7, CreateEmergencyContactInput{
+		ContactName:  "Budi Santoso",
+		ContactPhone: "08123456789",
+		Relationship: "Orang Tua",
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if contact.CustomerID != 15 {
+		t.Fatalf("expected CustomerID 15, got %d", contact.CustomerID)
+	}
+	if contact.ContactName != "Budi Santoso" {
+		t.Fatalf("expected ContactName Budi Santoso, got %s", contact.ContactName)
 	}
 }

@@ -353,3 +353,71 @@ func readProfileImage(form *multipart.Form, field string) (customerprofile.Image
 		Data:        data,
 	}, nil
 }
+
+func (server *Server) createEmergencyContact(w http.ResponseWriter, request *http.Request) {
+	var input customerprofile.CreateEmergencyContactInput
+	if err := decodeJSON(w, request, &input); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", "Body harus berupa JSON kontak darurat yang valid")
+		return
+	}
+	if strings.TrimSpace(input.ContactName) == "" || strings.TrimSpace(input.ContactPhone) == "" || strings.TrimSpace(input.Relationship) == "" {
+		writeError(w, http.StatusBadRequest, "invalid_request", "contact_name, contact_phone, dan relationship wajib diisi")
+		return
+	}
+
+	userID := authenticatedUserID(request)
+	user, err := server.store.ByID(request.Context(), userID)
+	if errors.Is(err, users.ErrNotFound) || (err == nil && !user.IsActive) {
+		writeError(w, http.StatusUnauthorized, "invalid_token", "Token tidak berlaku")
+		return
+	}
+	if err != nil {
+		log.Printf("load user %d for emergency contact: %v", userID, err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "Permintaan tidak dapat diproses")
+		return
+	}
+
+	contact, err := server.customerProfiles.CreateEmergencyContact(request.Context(), userID, input)
+	if errors.Is(err, customers.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "profile_not_found", "Profil customer belum diisi. Silakan isi profil customer terlebih dahulu.")
+		return
+	}
+	if errors.Is(err, customerprofile.ErrInvalidInput) {
+		writeError(w, http.StatusBadRequest, "invalid_request", "contact_name, contact_phone, dan relationship wajib diisi")
+		return
+	}
+	if err != nil {
+		log.Printf("create emergency contact for user %d: %v", userID, err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "Kontak darurat tidak dapat disimpan")
+		return
+	}
+
+	writeJSON(w, http.StatusCreated, map[string]any{"data": contact})
+}
+
+func (server *Server) getEmergencyContacts(w http.ResponseWriter, request *http.Request) {
+	userID := authenticatedUserID(request)
+	user, err := server.store.ByID(request.Context(), userID)
+	if errors.Is(err, users.ErrNotFound) || (err == nil && !user.IsActive) {
+		writeError(w, http.StatusUnauthorized, "invalid_token", "Token tidak berlaku")
+		return
+	}
+	if err != nil {
+		log.Printf("load user %d for emergency contacts: %v", userID, err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "Permintaan tidak dapat diproses")
+		return
+	}
+
+	contacts, err := server.customerProfiles.EmergencyContactsByUserID(request.Context(), userID)
+	if errors.Is(err, customers.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "profile_not_found", "Profil customer belum diisi")
+		return
+	}
+	if err != nil {
+		log.Printf("get emergency contacts for user %d: %v", userID, err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "Kontak darurat tidak dapat dibaca")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{"data": contacts})
+}

@@ -23,6 +23,8 @@ type Repository interface {
 	ProfileByUserID(context.Context, int64) (customers.Profile, error)
 	UpdateProfileByUserID(context.Context, customers.Profile) (customers.Profile, error)
 	DeleteProfile(context.Context, int64) error
+	CreateEmergencyContact(ctx context.Context, customerID int64, name, phone, relationship string) (customers.EmergencyContact, error)
+	EmergencyContactsByCustomerID(ctx context.Context, customerID int64) ([]customers.EmergencyContact, error)
 }
 
 type CreateInput struct {
@@ -57,6 +59,12 @@ type UpdateImagesInput struct {
 	KTP     *ImageUpload
 	Selfie  *ImageUpload
 	Payslip *ImageUpload
+}
+
+type CreateEmergencyContactInput struct {
+	ContactName  string `json:"contact_name"`
+	ContactPhone string `json:"contact_phone"`
+	Relationship string `json:"relationship"`
 }
 
 type Service struct {
@@ -273,6 +281,38 @@ func (service *Service) Delete(ctx context.Context, userID int64) error {
 		return fmt.Errorf("delete customer profile: %w", err)
 	}
 	return nil
+}
+
+func (service *Service) CreateEmergencyContact(ctx context.Context, userID int64, input CreateEmergencyContactInput) (customers.EmergencyContact, error) {
+	if userID <= 0 {
+		return customers.EmergencyContact{}, ErrInvalidInput
+	}
+	name := strings.TrimSpace(input.ContactName)
+	phone := strings.TrimSpace(input.ContactPhone)
+	rel := strings.TrimSpace(input.Relationship)
+	if name == "" || phone == "" || rel == "" {
+		return customers.EmergencyContact{}, ErrInvalidInput
+	}
+
+	profile, err := service.repository.ProfileByUserID(ctx, userID)
+	if err != nil {
+		return customers.EmergencyContact{}, err
+	}
+
+	return service.repository.CreateEmergencyContact(ctx, profile.ID, name, phone, rel)
+}
+
+func (service *Service) EmergencyContactsByUserID(ctx context.Context, userID int64) ([]customers.EmergencyContact, error) {
+	if userID <= 0 {
+		return nil, ErrInvalidInput
+	}
+
+	profile, err := service.repository.ProfileByUserID(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+
+	return service.repository.EmergencyContactsByCustomerID(ctx, profile.ID)
 }
 
 func cleanOptional(value *string) *string {
